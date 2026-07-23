@@ -53,7 +53,10 @@ require_once __DIR__ . '/includes/header.php';
                     <input type="email" id="email" name="email" required placeholder="name@example.com">
                 </div>
                 <div class="form-group">
-                    <label for="password">Password</label>
+                    <label for="password" style="display: flex; justify-content: space-between; align-items: center;">
+                        Password
+                        <a href="/tcs/forgot-password.php" style="font-size: 0.85em; font-weight: normal; color: var(--color-primary);">Forgot Password?</a>
+                    </label>
                     <input type="password" id="password" name="password" required placeholder="••••••••">
                 </div>
                 <button type="submit" class="btn btn--filled">Sign In</button>

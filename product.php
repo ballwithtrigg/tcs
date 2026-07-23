@@ -27,6 +27,7 @@ if (empty($images)) {
 }
 
 // Handle add-to-cart
+$errorMsg = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_to_cart'])) {
     // Check if user is logged in
     if (!isset($_SESSION['user_id'])) {
@@ -40,21 +41,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_to_cart'])) {
     
     $cart = $_SESSION['cart'] ?? [];
     $key  = $id . '_' . $size;
+    $currentCartQty = isset($cart[$key]) ? $cart[$key]['quantity'] : 0;
 
-    if (isset($cart[$key])) {
-        $cart[$key]['quantity'] += $qty;
+    if ($product['stock_quantity'] <= 0) {
+        $errorMsg = 'This product is out of stock.';
+    } elseif (($currentCartQty + $qty) > $product['stock_quantity']) {
+        if ($currentCartQty > 0) {
+            $errorMsg = 'Cannot add more items. You already have ' . $currentCartQty . ' in your cart, and only ' . $product['stock_quantity'] . ' items are available in stock.';
+        } else {
+            $errorMsg = 'Cannot add ' . $qty . ' items. Only ' . $product['stock_quantity'] . ' items are available in stock.';
+        }
     } else {
-        $cart[$key] = [
-            'id'       => $product['id'],
-            'name'     => $product['name'],
-            'price'    => $product['price'],
-            'image'    => $product['image_url'],
-            'size'     => $size,
-            'quantity' => $qty,
-        ];
+        if (isset($cart[$key])) {
+            $cart[$key]['quantity'] += $qty;
+        } else {
+            $cart[$key] = [
+                'id'       => $product['id'],
+                'name'     => $product['name'],
+                'price'    => $product['price'],
+                'image'    => $product['image_url'],
+                'size'     => $size,
+                'quantity' => $qty,
+            ];
+        }
+        $_SESSION['cart'] = $cart;
+        $successMsg = $product['name'] . ' (Size: ' . htmlspecialchars($size) . ') added to cart!';
     }
-    $_SESSION['cart'] = $cart;
-    $successMsg = $product['name'] . ' (Size: ' . htmlspecialchars($size) . ') added to cart!';
 }
 
 // Handle review submission
@@ -104,21 +116,60 @@ require_once __DIR__ . '/includes/header.php';
     <?php if (!empty($successMsg)): ?>
         <div class="alert alert--success" style="margin-top:24px"><?= $successMsg ?></div>
     <?php endif; ?>
+    <?php if (!empty($errorMsg)): ?>
+        <div class="alert alert--error" style="margin-top:24px"><?= htmlspecialchars($errorMsg) ?></div>
+    <?php endif; ?>
 
     <div class="product-detail">
         <div class="product-detail__gallery">
-            <div class="main-image">
+            <div class="product-detail__main-image">
                 <img id="featured-image" src="<?= htmlspecialchars($images[0]) ?>" alt="<?= htmlspecialchars($product['name']) ?>">
             </div>
             <?php if (count($images) > 1): ?>
             <div class="thumbnails" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 15px;">
-                <?php foreach ($images as $img): ?>
-                    <img src="<?= htmlspecialchars($img) ?>" alt="" style="width: 100%; height: 80px; object-fit: cover; cursor: pointer; border: 1px solid var(--border);" 
+                <?php foreach ($images as $i => $img): ?>
+                    <img src="<?= htmlspecialchars($img) ?>" alt="" data-index="<?= $i ?>" style="width: 100%; height: 80px; object-fit: cover; cursor: pointer; border: 1px solid var(--border);"
                         onclick="document.getElementById('featured-image').src = this.src; document.querySelectorAll('.thumbnails img').forEach(el=>el.style.borderColor='var(--border)'); this.style.borderColor='var(--text-primary)';">
                 <?php endforeach; ?>
             </div>
             <?php endif; ?>
         </div>
+        <script>
+            (function(){
+                const thumbnails = document.querySelectorAll('.thumbnails img');
+                const featured = document.getElementById('featured-image');
+                let currentIndex = 0;
+                if(thumbnails.length){
+                    thumbnails[0].style.borderColor = 'var(--text-primary)';
+                }
+                function showImage(index){
+                    if(index < 0) index = thumbnails.length - 1;
+                    if(index >= thumbnails.length) index = 0;
+                    const thumb = thumbnails[index];
+                    if(thumb){
+                        featured.src = thumb.src;
+                        thumbnails.forEach(t=>t.style.borderColor='var(--border)');
+                        thumb.style.borderColor = 'var(--text-primary)';
+                        currentIndex = index;
+                    }
+                }
+                thumbnails.forEach((thumb, idx)=>{ thumb.addEventListener('click',()=>{ showImage(idx); }); });
+                document.addEventListener('keydown', (e)=>{ if(e.key === 'ArrowRight') showImage(currentIndex + 1); if(e.key === 'ArrowLeft') showImage(currentIndex - 1); });
+                let touchStartX = null;
+                featured.addEventListener('touchstart', e=>{ touchStartX = e.changedTouches[0].screenX; });
+                featured.addEventListener('touchend', e=>{
+                    if(touchStartX===null) return;
+                    const touchEndX = e.changedTouches[0].screenX;
+                    const diff = touchStartX - touchEndX;
+                    const threshold = 50;
+                    if(Math.abs(diff) > threshold){
+                        if(diff > 0) showImage(currentIndex + 1);
+                        else showImage(currentIndex - 1);
+                    }
+                    touchStartX = null;
+                });
+            })();
+        </script>
 
         <div class="product-detail__info">
             <div class="product-card__category"><?= htmlspecialchars($product['category_name']) ?></div>
@@ -141,16 +192,26 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
                 </div>
                 <?php endif; ?>
-                <div class="form-group" style="margin-bottom: 24px;">
-                    <label>Quantity</label>
-                    <div class="qty-control" style="width: 140px;">
-                        <button type="button" onclick="const q=this.nextElementSibling; if(q.innerText > 1) { q.innerText--; document.getElementById('qty-input').value = q.innerText; }">−</button>
-                        <span id="qty-display">1</span>
-                        <button type="button" onclick="const q=this.previousElementSibling; q.innerText++; document.getElementById('qty-input').value = q.innerText;">+</button>
-                        <input type="hidden" name="quantity" id="qty-input" value="1">
+                <?php if ($product['stock_quantity'] > 0): ?>
+                    <div style="font-size: 13px; color: #22c55e; margin-bottom: 20px; font-weight: 500;">
+                        In Stock (<?= $product['stock_quantity'] ?> available)
                     </div>
-                </div>
-                <button type="submit" name="add_to_cart" class="btn btn--filled" style="width:100%;text-align:center">Add to Cart</button>
+                    <div class="form-group" style="margin-bottom: 24px;">
+                        <label>Quantity</label>
+                        <div class="qty-control" style="width: 140px;">
+                            <button type="button" onclick="const q=this.nextElementSibling; if(q.innerText > 1) { q.innerText--; document.getElementById('qty-input').value = q.innerText; }">−</button>
+                            <span id="qty-display">1</span>
+                            <button type="button" onclick="const q=this.previousElementSibling; const maxStock=<?= (int)$product['stock_quantity'] ?>; if(parseInt(q.innerText) < maxStock) { q.innerText++; document.getElementById('qty-input').value = q.innerText; }">+</button>
+                            <input type="hidden" name="quantity" id="qty-input" value="1">
+                        </div>
+                    </div>
+                    <button type="submit" name="add_to_cart" class="btn btn--filled" style="width:100%;text-align:center">Add to Cart</button>
+                <?php else: ?>
+                    <div style="font-size: 13px; color: #ef4444; margin-bottom: 20px; font-weight: 500;">
+                        Out of Stock
+                    </div>
+                    <button type="button" class="btn btn--filled" style="width:100%;text-align:center; background:#888; border-color:#888; cursor:not-allowed;" disabled>Out of Stock</button>
+                <?php endif; ?>
             </form>
         </div>
     </div>

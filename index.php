@@ -37,6 +37,23 @@ switch ($sort) {
     default:           $sql .= ' ORDER BY p.created_at DESC'; break;
 }
 
+// Count total items for pagination
+$countSql = "SELECT COUNT(*) FROM products p JOIN categories c ON p.category_id = c.id";
+if ($where) {
+    $countSql .= ' WHERE ' . implode(' AND ', $where);
+}
+$countStmt = $db->prepare($countSql);
+$countStmt->execute($params);
+$totalRows = (int)$countStmt->fetchColumn();
+
+$itemsPerPage = 6;
+$totalPages = max(1, ceil($totalRows / $itemsPerPage));
+$page = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
+$offset = ($page - 1) * $itemsPerPage;
+
+// Add Limit/Offset to SQL query
+$sql .= " LIMIT " . (int)$itemsPerPage . " OFFSET " . (int)$offset;
+
 $stmt = $db->prepare($sql);
 $stmt->execute($params);
 $products = $stmt->fetchAll();
@@ -122,6 +139,26 @@ $products = $stmt->fetchAll();
                 </a>
             <?php endforeach; ?>
         </div>
+
+        <?php if ($totalPages > 1): ?>
+            <div class="pagination" style="display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 40px; margin-bottom: 20px;">
+                <?php if ($page > 1): ?>
+                    <a href="?<?= http_build_query(array_merge($_GET, ['page' => $page - 1])) ?>" class="btn btn--sm" style="border: 1px solid var(--border); padding: 8px 16px;">Previous</a>
+                <?php endif; ?>
+                
+                <?php for ($i = 1; $i <= $totalPages; $i++): ?>
+                    <a href="?<?= http_build_query(array_merge($_GET, ['page' => $i])) ?>" 
+                       class="btn btn--sm <?= $i === $page ? 'btn--filled' : '' ?>" 
+                       style="border: 1px solid var(--border); padding: 8px 16px; min-width: 40px; text-align: center;">
+                        <?= $i ?>
+                    </a>
+                <?php endfor; ?>
+                
+                <?php if ($page < $totalPages): ?>
+                    <a href="?<?= http_build_query(array_merge($_GET, ['page' => $page + 1])) ?>" class="btn btn--sm" style="border: 1px solid var(--border); padding: 8px 16px;">Next</a>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
     <?php endif; ?>
 </div>
 

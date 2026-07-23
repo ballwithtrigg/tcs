@@ -37,6 +37,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Login - YOURSTORE</title>
     <link rel="stylesheet" href="/tcs/assets/css/style.css">
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+    </script>
 </head>
 <body style="background: var(--bg-primary); display: flex; align-items: center; justify-content: center; min-height: 100vh;">
 

@@ -9,6 +9,13 @@ define('DB_NAME', 'yourstore');
 define('DB_USER', 'root');
 define('DB_PASS', '');        // Default XAMPP has no password
 
+// Resend API Configuration
+define('RESEND_API_KEY', 're_RcRuhahg_4QPa28keFV3rVH7WBL97ptb1'); 
+
+// Paystack API Configuration
+define('PAYSTACK_PUBLIC_KEY', 'pk_test_9b792e4a48354d357029228738bb7ce4654f8416');
+define('PAYSTACK_SECRET_KEY', 'sk_test_5bf3fd517cb8eccb44b76fee630c300e4265ed7f');
+
 function getDB(): PDO {
     static $pdo = null;
     if ($pdo === null) {

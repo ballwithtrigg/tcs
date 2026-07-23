@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/mailer.php';
 
 // Auth check
 if (!isset($_SESSION['admin_id'])) {
@@ -14,6 +15,65 @@ $edit_product = null;
 $view = $_GET['view'] ?? 'dashboard';
 
 // ── 1. HANDLE FILE UPLOADS ──
+function compressAndResizeImage($sourcePath, $targetPath, $fileExt, $maxWidth = 800) {
+    if (!extension_loaded('gd')) {
+        return move_uploaded_file($sourcePath, $targetPath);
+    }
+    
+    list($width, $height) = getimagesize($sourcePath);
+    if (!$width || !$height) {
+        return move_uploaded_file($sourcePath, $targetPath);
+    }
+    
+    $newWidth = $width;
+    $newHeight = $height;
+    if ($width > $maxWidth) {
+        $newWidth = $maxWidth;
+        $newHeight = ($height / $width) * $newWidth;
+    }
+    
+    switch ($fileExt) {
+        case 'jpeg':
+        case 'jpg':
+            $srcImg = @imagecreatefromjpeg($sourcePath);
+            break;
+        case 'png':
+            $srcImg = @imagecreatefrompng($sourcePath);
+            break;
+        case 'webp':
+            $srcImg = @imagecreatefromwebp($sourcePath);
+            break;
+        default:
+            return move_uploaded_file($sourcePath, $targetPath);
+    }
+    
+    if (!$srcImg) {
+        return move_uploaded_file($sourcePath, $targetPath);
+    }
+    
+    $dstImg = imagecreatetruecolor($newWidth, $newHeight);
+    if ($fileExt === 'png' || $fileExt === 'webp') {
+        imagealphablending($dstImg, false);
+        imagesavealpha($dstImg, true);
+    }
+    
+    imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
+    
+    $success = false;
+    if ($fileExt === 'webp') {
+        $success = imagewebp($dstImg, $targetPath, 80);
+    } elseif ($fileExt === 'png') {
+        $success = imagepng($dstImg, $targetPath, 7);
+    } else {
+        $success = imagejpeg($dstImg, $targetPath, 80);
+    }
+    
+    imagedestroy($srcImg);
+    imagedestroy($dstImg);
+    
+    return $success;
+}
+
 function handleImageUpload($file) {
     if (!$file || $file['error'] !== UPLOAD_ERR_OK) return null;
     
@@ -27,7 +87,7 @@ function handleImageUpload($file) {
     $allowedExts = ['jpg', 'jpeg', 'png', 'webp'];
     if (!in_array($fileExt, $allowedExts)) return null;
     
-    if (move_uploaded_file($file['tmp_name'], $targetPath)) {
+    if (compressAndResizeImage($file['tmp_name'], $targetPath, $fileExt)) {
         return '/tcs/assets/uploads/' . $newFileName;
     }
     return null;
@@ -74,9 +134,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $allImages = [];
             
             // Process Uploads
-            if (!empty($_FILES['product_images']['name'][0])) {
+            if (isset($_FILES['product_images']['name']) && is_array($_FILES['product_images']['name'])) {
                 foreach ($_FILES['product_images']['name'] as $i => $filename) {
                     if ($i >= 6) break;
+                    if (empty($filename)) continue;
+                    
                     $file = [
                         'name' => $_FILES['product_images']['name'][$i],
                         'type' => $_FILES['product_images']['type'][$i],
@@ -126,12 +188,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Update Order Status
     if (isset($_POST['update_order_status'])) {
         $orderId = (int)$_POST['order_id'];
-        $status  = $_POST['status'];
+        $newStatus  = $_POST['status'];
         $delivery_date = !empty($_POST['delivery_date']) ? $_POST['delivery_date'] : null;
         
-        $stmt = $db->prepare("UPDATE orders SET status = ?, delivery_date = ? WHERE id = ?");
-        $stmt->execute([$status, $delivery_date, $orderId]);
-        $message = "Order #$orderId updated successfully.";
+        try {
+            $db->beginTransaction();
+            
+            // Get current order status
+            $statusStmt = $db->prepare("SELECT status FROM orders WHERE id = ? FOR UPDATE");
+            $statusStmt->execute([$orderId]);
+            $currentStatus = $statusStmt->fetchColumn();
+            
+            if ($currentStatus && $currentStatus !== $newStatus) {
+                // If transitioning TO cancelled, restore stock
+                if ($newStatus === 'cancelled') {
+                    // Fetch order items to restore stock
+                    $itemsStmt = $db->prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?");
+                    $itemsStmt->execute([$orderId]);
+                    $items = $itemsStmt->fetchAll();
+                    
+                    $restoreStmt = $db->prepare("UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?");
+                    foreach ($items as $item) {
+                        $restoreStmt->execute([$item['quantity'], $item['product_id']]);
+                    }
+                } 
+                // If transitioning FROM cancelled to something else, check and decrement stock
+                elseif ($currentStatus === 'cancelled') {
+                    // Fetch order items
+                    $itemsStmt = $db->prepare("SELECT product_id, quantity, product_name FROM order_items WHERE order_id = ?");
+                    $itemsStmt->execute([$orderId]);
+                    $items = $itemsStmt->fetchAll();
+                    
+                    // Validate stock first
+                    $checkStmt = $db->prepare("SELECT stock_quantity FROM products WHERE id = ? FOR UPDATE");
+                    foreach ($items as $item) {
+                        $checkStmt->execute([$item['product_id']]);
+                        $avail = $checkStmt->fetchColumn();
+                        if ($avail < $item['quantity']) {
+                            throw new Exception("Cannot update order. Insufficient stock for '" . $item['product_name'] . "'. Only $avail available.");
+                        }
+                    }
+                    
+                    // Decrement stock
+                    $deductStmt = $db->prepare("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?");
+                    foreach ($items as $item) {
+                        $deductStmt->execute([$item['quantity'], $item['product_id']]);
+                    }
+                }
+            }
+            
+            $stmt = $db->prepare("UPDATE orders SET status = ?, delivery_date = ? WHERE id = ?");
+            $stmt->execute([$newStatus, $delivery_date, $orderId]);
+            
+            $db->commit();
+            $message = "Order #$orderId updated successfully.";
+        } catch (Exception $e) {
+            $db->rollBack();
+            $error = $e->getMessage();
+        }
     }
 
     // Add Category
@@ -149,7 +263,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ── 3. HANDLE DELETE ACTIONS ──
 if (isset($_GET['delete_product'])) {
-    $db->prepare("DELETE FROM products WHERE id = ?")->execute([(int)$_GET['delete_product']]);
+    $productId = (int)$_GET['delete_product'];
+    $db = getDB();
+    
+    // Get main image URL
+    $mainImgStmt = $db->prepare("SELECT image_url FROM products WHERE id = ?");
+    $mainImgStmt->execute([$productId]);
+    $mainImg = $mainImgStmt->fetchColumn();
+    
+    // Get gallery image URLs
+    $galleryStmt = $db->prepare("SELECT image_url FROM product_images WHERE product_id = ?");
+    $galleryStmt->execute([$productId]);
+    $galleryImages = $galleryStmt->fetchAll(PDO::FETCH_COLUMN);
+    
+    // Combine and clean up duplicates
+    $allImages = array_unique(array_filter(array_merge([$mainImg], $galleryImages)));
+    
+    foreach ($allImages as $imgUrl) {
+        if (strpos($imgUrl, '/tcs/assets/uploads/') === 0) {
+            $filename = basename($imgUrl);
+            $filePath = __DIR__ . '/../assets/uploads/' . $filename;
+            if (file_exists($filePath)) {
+                @unlink($filePath);
+            }
+        }
+    }
+    
+    $db->prepare("DELETE FROM products WHERE id = ?")->execute([$productId]);
     header('Location: /tcs/admin/admin.php?view=inventory&msg=deleted'); exit;
 }
 if (isset($_GET['delete_category'])) {
@@ -159,7 +299,23 @@ if (isset($_GET['delete_category'])) {
     } catch (Exception $e) { $error = "Cannot delete category with active products."; }
 }
 if (isset($_GET['delete_image'])) {
-    $db->prepare("DELETE FROM product_images WHERE id = ?")->execute([(int)$_GET['delete_image']]);
+    $imageId = (int)$_GET['delete_image'];
+    $db = getDB();
+    
+    // Get image URL to delete file
+    $imgStmt = $db->prepare("SELECT image_url FROM product_images WHERE id = ?");
+    $imgStmt->execute([$imageId]);
+    $imgUrl = $imgStmt->fetchColumn();
+    
+    if ($imgUrl && strpos($imgUrl, '/tcs/assets/uploads/') === 0) {
+        $filename = basename($imgUrl);
+        $filePath = __DIR__ . '/../assets/uploads/' . $filename;
+        if (file_exists($filePath)) {
+            @unlink($filePath);
+        }
+    }
+    
+    $db->prepare("DELETE FROM product_images WHERE id = ?")->execute([$imageId]);
     header('Location: ' . $_SERVER['HTTP_REFERER']); exit;
 }
 
@@ -192,6 +348,12 @@ $topProducts = $db->query("SELECT product_name, SUM(quantity) as total_sold, SUM
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard - YOURSTORE</title>
     <link rel="stylesheet" href="/tcs/assets/css/style.css">
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+    </script>
     <style>
         .admin-nav { display: flex; gap: 32px; border-bottom: 1px solid var(--border); margin-bottom: 40px; }
         .admin-nav a { padding: 16px 0; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-muted); font-weight: 600; }
@@ -216,6 +378,22 @@ $topProducts = $db->query("SELECT product_name, SUM(quantity) as total_sold, SUM
     <div class="container">
         <a href="/tcs/admin/admin.php" class="navbar__logo">ADMIN PANEL</a>
         <div class="navbar__icons">
+            <button id="theme-toggle" class="theme-toggle-btn" title="Toggle Theme" aria-label="Toggle Theme" style="margin-right: 8px;">
+                <svg class="sun-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <svg class="moon-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
             <span style="font-size: 12px; color: var(--text-secondary);"><?= htmlspecialchars($_SESSION['admin_email']) ?></span>
             <a href="/tcs/admin/logout.php" class="btn btn--sm btn--danger">Logout</a>
         </div>
@@ -446,5 +624,19 @@ $topProducts = $db->query("SELECT product_name, SUM(quantity) as total_sold, SUM
     <?php endif; ?>
 </div>
 
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Theme toggle
+    const themeToggle = document.getElementById('theme-toggle');
+    if (themeToggle) {
+        themeToggle.addEventListener('click', function() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+        });
+    }
+});
+</script>
 </body>
 </html>

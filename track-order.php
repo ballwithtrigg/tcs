@@ -47,11 +47,11 @@ $pageTitle = 'Track Order';
 require_once __DIR__ . '/includes/header.php';
 ?>
 
-<div class="container" style="padding-top: 40px; padding-bottom: 60px;">
+<div class="container" style="padding-top: 24px; padding-bottom: 40px;">
     
-    <div class="page-title" style="text-align: center; margin-bottom: 40px;">
-        <h1 style="font-family: var(--font-heading); font-size: 28px; letter-spacing: 3px; text-transform: uppercase; margin-bottom: 8px;">Order Tracking</h1>
-        <p style="color: var(--text-muted); font-size: 14px;">Real-time shipment updates, ETAs, and package status.</p>
+    <div class="page-title" style="text-align: center; margin-bottom: 24px;">
+        <h1>Order Tracking</h1>
+        <p style="color: var(--text-muted); font-size: 14px; margin-top: 8px;">Real-time shipment updates, ETAs, and package status.</p>
     </div>
 
     <!-- Error Message -->
@@ -61,17 +61,17 @@ require_once __DIR__ . '/includes/header.php';
 
     <!-- Display Active Orders -->
     <?php if (!empty($orders)): ?>
-        <div style="display: flex; flex-direction: column; gap: 40px; max-width: 800px; margin: 0 auto;">
+        <div style="display: flex; flex-direction: column; gap: 32px; max-width: 800px; margin: 0 auto;">
             <?php foreach ($orders as $order): 
                 $itemsStmt = $db->prepare("SELECT * FROM order_items WHERE order_id = ?");
                 $itemsStmt->execute([$order['id']]);
                 $orderItems = $itemsStmt->fetchAll();
             ?>
                 <!-- Individual Order Tracking Card -->
-                <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; padding: 40px; box-shadow: 0 4px 20px rgba(0,0,0,0.03);">
+                <div class="tracking-card">
                     
                     <!-- Tracking Header -->
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 20px; border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 32px;">
+                    <div class="tracking-header">
                         <div>
                             <h2 style="font-family: var(--font-heading); font-size: 20px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; color: var(--text-primary);">Order #<?= $order['id'] ?></h2>
                             <p style="color: var(--text-muted); font-size: 13px;">Placed on: <?= date('M d, Y \a\t g:i A', strtotime($order['created_at'])) ?></p>
@@ -85,8 +85,8 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
 
                     <!-- Status Timeline -->
-                    <div style="margin-bottom: 48px;">
-                        <h3 style="font-family: var(--font-heading); font-size: 14px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 24px; color: var(--text-secondary);">Shipment Progress</h3>
+                    <div style="margin-bottom: 32px;">
+                        <h3 style="font-family: var(--font-heading); font-size: 14px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 16px; color: var(--text-secondary);">Shipment Progress</h3>
                         
                         <?php if ($order['status'] === 'cancelled'): ?>
                             <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; border-radius: 4px; padding: 20px; text-align: center; color: #ef4444;">
@@ -112,27 +112,27 @@ require_once __DIR__ . '/includes/header.php';
                                 'delivered'  => 'Order has been successfully completed.'
                             ];
                         ?>
-                            <!-- Timeline UI -->
-                            <div style="display: grid; grid-template-columns: repeat(4, 1fr); position: relative; margin-top: 20px;">
-                                <!-- Progress Connecting Line -->
-                                <div style="position: absolute; top: 15px; left: 12.5%; right: 12.5%; height: 4px; background: var(--border); z-index: 1;">
-                                    <div style="height: 100%; width: <?= ($currentIdx / 3) * 100 ?>%; background: #4ade80; transition: width 0.4s ease;"></div>
-                                </div>
+                            <!-- Timeline UI (responsive via CSS classes) -->
+                            <div class="tracking-timeline">
+                                <!-- Progress bar -->
+                                <div class="tracking-timeline__progress" style="height: <?= ($currentIdx / 3) * 100 ?>%; width: <?= ($currentIdx / 3) * 100 ?>%;"></div>
 
                                 <?php foreach ($statuses as $idx => $s): 
                                     $isCompleted = $idx <= $currentIdx;
                                     $isActive = $idx === $currentIdx;
                                 ?>
-                                    <div style="text-align: center; z-index: 2; position: relative;">
-                                        <div style="width: 32px; height: 32px; border-radius: 50%; background: <?= $isActive ? '#4ade80' : ($isCompleted ? '#22c55e' : 'var(--bg-secondary)') ?>; border: 2px solid <?= $isCompleted ? '#22c55e' : 'var(--border)' ?>; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; color: <?= $isCompleted ? '#fff' : 'var(--text-muted)' ?>; font-weight: bold; font-size: 14px;">
+                                    <div class="tracking-step">
+                                        <div class="tracking-step__dot" style="background: <?= $isActive ? '#4ade80' : ($isCompleted ? '#22c55e' : 'var(--bg-secondary)') ?>; border: 2px solid <?= $isCompleted ? '#22c55e' : 'var(--border)' ?>; color: <?= $isCompleted ? '#fff' : 'var(--text-muted)' ?>;">
                                             <?php if ($isCompleted && !$isActive): ?>
                                                 ✓
                                             <?php else: ?>
                                                 <?= $idx + 1 ?>
                                             <?php endif; ?>
                                         </div>
-                                        <div style="font-weight: <?= $isCompleted ? '700' : '400' ?>; font-size: 13px; color: <?= $isCompleted ? 'var(--text-primary)' : 'var(--text-muted)' ?>; margin-bottom: 4px;"><?= $labels[$s] ?></div>
-                                        <div style="font-size: 10px; color: var(--text-muted); padding: 0 10px;"><?= $desc[$s] ?></div>
+                                        <div class="tracking-step__info">
+                                            <div class="tracking-step__label" style="font-weight: <?= $isCompleted ? '700' : '400' ?>; color: <?= $isCompleted ? 'var(--text-primary)' : 'var(--text-muted)' ?>;"><?= $labels[$s] ?></div>
+                                            <div class="tracking-step__desc"><?= $desc[$s] ?></div>
+                                        </div>
                                     </div>
                                 <?php endforeach; ?>
                             </div>
@@ -140,10 +140,10 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
 
                     <!-- ETA and Instructions section -->
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-bottom: 48px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 4px; padding: 24px;">
+                    <div class="tracking-info-grid">
                         <div>
                             <h4 style="font-family: var(--font-heading); font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px;">Estimated Delivery / Pick-up Date</h4>
-                            <div style="font-size: 18px; font-weight: 700; color: var(--text-primary);">
+                            <div style="font-size: 16px; font-weight: 700; color: var(--text-primary);">
                                 <?php if (!empty($order['delivery_date'])): ?>
                                     <?= date('l, M d, Y', strtotime($order['delivery_date'])) ?>
                                 <?php else: ?>
@@ -174,9 +174,9 @@ require_once __DIR__ . '/includes/header.php';
                     <div>
                         <h3 style="font-family: var(--font-heading); font-size: 14px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 16px; color: var(--text-secondary);">Order Breakdown</h3>
                         
-                        <table style="width: 100%; border-collapse: collapse; text-align: left; margin-bottom: 24px;">
+                        <table class="tracking-items-table">
                             <thead>
-                                <tr style="border-bottom: 1px solid var(--border); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">
+                                <tr>
                                     <th style="padding: 12px 0;">Item Details</th>
                                     <th style="padding: 12px 0; text-align: center;">Size</th>
                                     <th style="padding: 12px 0; text-align: center;">Qty</th>
@@ -185,25 +185,27 @@ require_once __DIR__ . '/includes/header.php';
                             </thead>
                             <tbody>
                                 <?php foreach ($orderItems as $item): ?>
-                                    <tr style="border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-primary);">
-                                        <td style="padding: 16px 0; display: flex; align-items: center; gap: 16px;">
-                                            <?php if (!empty($item['product_image'])): ?>
-                                                <img src="<?= htmlspecialchars($item['product_image']) ?>" alt="" style="width: 45px; height: 55px; object-fit: cover; border: 1px solid var(--border); border-radius: 2px;">
-                                            <?php endif; ?>
-                                            <div>
-                                                <div style="font-weight: 600;"><?= htmlspecialchars($item['product_name']) ?></div>
+                                    <tr>
+                                        <td style="padding: 12px 0;">
+                                            <div class="tracking-item-cell">
+                                                <?php if (!empty($item['product_image'])): ?>
+                                                    <img src="<?= htmlspecialchars($item['product_image']) ?>" alt="" class="tracking-item-img">
+                                                <?php endif; ?>
+                                                <div>
+                                                    <div style="font-weight: 600;"><?= htmlspecialchars($item['product_name']) ?></div>
+                                                </div>
                                             </div>
                                         </td>
-                                        <td style="padding: 16px 0; text-align: center; color: var(--text-secondary);"><?= htmlspecialchars($item['size']) ?></td>
-                                        <td style="padding: 16px 0; text-align: center; color: var(--text-secondary);"><?= $item['quantity'] ?></td>
-                                        <td style="padding: 16px 0; text-align: right; font-weight: 500;">GH₵<?= number_format($item['unit_price'] * $item['quantity'], 2) ?></td>
+                                        <td style="padding: 12px 0; text-align: center; color: var(--text-secondary);"><?= htmlspecialchars($item['size']) ?></td>
+                                        <td style="padding: 12px 0; text-align: center; color: var(--text-secondary);"><?= $item['quantity'] ?></td>
+                                        <td style="padding: 12px 0; text-align: right; font-weight: 500;">GH₵<?= number_format($item['unit_price'] * $item['quantity'], 2) ?></td>
                                     </tr>
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
 
                         <!-- Summary pricing calculations -->
-                        <div style="max-width: 300px; margin-left: auto; font-size: 14px;">
+                        <div class="tracking-cost-summary">
                             <?php 
                             $subtotal = 0;
                             foreach ($orderItems as $item) {
@@ -237,7 +239,7 @@ require_once __DIR__ . '/includes/header.php';
             <?php endforeach; ?>
 
             <!-- Collapsible manual lookup link -->
-            <div style="text-align: center; margin-top: 24px;">
+            <div style="text-align: center; margin-top: 16px;">
                 <a href="javascript:void(0)" onclick="document.getElementById('manual-lookup-container').style.display='block'; this.style.display='none';" style="font-size: 13px; color: var(--text-muted); text-decoration: underline;">Track a different order manually</a>
             </div>
             
@@ -260,9 +262,9 @@ require_once __DIR__ . '/includes/header.php';
 
     <!-- Welcome Block when no orders are found (doesn't show negative/empty error) -->
     <?php else: ?>
-        <div style="max-width: 600px; margin: 0 auto 40px; text-align: center; background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; padding: 48px; box-shadow: 0 4px 20px rgba(0,0,0,0.02);">
+        <div style="max-width: 600px; margin: 0 auto 40px; text-align: center; background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; padding: 32px; box-shadow: 0 4px 20px rgba(0,0,0,0.02);">
             <div style="font-size: 48px; margin-bottom: 24px;">🛍️</div>
-            <h2 style="font-family: var(--font-heading); font-size: 22px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 16px; color: var(--text-primary);">Your Tracking Dashboard</h2>
+            <h2 style="font-family: var(--font-heading); font-size: 20px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 16px; color: var(--text-primary);">Your Tracking Dashboard</h2>
             <p style="color: var(--text-secondary); font-size: 14px; line-height: 1.6; margin-bottom: 32px;">
                 Welcome to YOURSTORE! Once you place an order, you can track its packaging progress, shipping status, and estimated delivery dates right here in real-time.
             </p>
@@ -270,7 +272,7 @@ require_once __DIR__ . '/includes/header.php';
         </div>
 
         <!-- Inline Lookup form below the welcome message -->
-        <div class="form-card" style="max-width: 500px; margin: 0 auto; padding: 32px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px;">
+        <div class="form-card" style="max-width: 500px; margin: 0 auto; padding: 24px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px;">
             <h3 style="font-family: var(--font-heading); font-size: 14px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 20px; text-align: center; color: var(--text-secondary);">Manual Lookup</h3>
             <form method="GET" action="track-order.php">
                 <div class="form-group">

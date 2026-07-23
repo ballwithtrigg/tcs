@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/mailer.php';
 $db = getDB();
 
 $cart  = $_SESSION['cart'] ?? [];
@@ -43,12 +44,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($deliveryMethod === 'pickup' && !$address) {
             $address = 'Store Pickup';
         }
-        try {
-            $db->beginTransaction();
+        
+        $paystackReference = $_POST['paystack_reference'] ?? '';
+        
+        if (!$paystackReference) {
+            $error = 'Payment reference is missing. Please try again.';
+        } else {
+            // Verify payment with Paystack
+            $curl = curl_init();
+            curl_setopt_array($curl, array(
+                CURLOPT_URL => "https://api.paystack.co/transaction/verify/" . rawurlencode($paystackReference),
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_HTTPHEADER => array(
+                    "Authorization: Bearer " . PAYSTACK_SECRET_KEY,
+                    "Cache-Control: no-cache",
+                ),
+            ));
+            
+            $response = curl_exec($curl);
+            $err = curl_error($curl);
+            curl_close($curl);
+            
+            if ($err) {
+                $error = "Payment verification failed.";
+            } else {
+                $tranx = json_decode($response);
+                if (!$tranx->status || $tranx->data->status !== 'success') {
+                    $error = "Payment was not successful or could not be verified.";
+                } else {
+                    // Verify the amount paid matches the grand total (in pesewas)
+                    $expectedAmount = (int)round($grandTotal * 100);
+                    if ($tranx->data->amount < $expectedAmount) {
+                        $error = "Payment amount does not match the order total.";
+                    } else {
+                        try {
+                            $db->beginTransaction();
 
             $userId = $_SESSION['user_id'] ?? null;
 
-            $stmt = $db->prepare("INSERT INTO orders (user_id, customer_name, customer_phone, shipping_address, total, delivery_method, delivery_fee, delivery_distance) VALUES (:uid, :name, :phone, :addr, :total, :dm, :df, :dist)");
+            // Validate stock levels for all items in the cart (using FOR UPDATE to prevent race conditions)
+            foreach ($cart as $item) {
+                $checkStmt = $db->prepare("SELECT stock_quantity, name FROM products WHERE id = ? FOR UPDATE");
+                $checkStmt->execute([$item['id']]);
+                $prod = $checkStmt->fetch();
+                if (!$prod) {
+                    throw new Exception("Product '" . $item['name'] . "' no longer exists.");
+                }
+                if ($prod['stock_quantity'] < $item['quantity']) {
+                    throw new Exception("Insufficient stock for '" . $prod['name'] . "'. Only " . $prod['stock_quantity'] . " items left.");
+                }
+            }
+
+            // Insert the order
+            $stmt = $db->prepare("INSERT INTO orders (user_id, customer_name, customer_phone, shipping_address, total, delivery_method, delivery_fee, delivery_distance, payment_reference) VALUES (:uid, :name, :phone, :addr, :total, :dm, :df, :dist, :pref)");
             $stmt->execute([
                 'uid'   => $userId,
                 'name'  => $name,
@@ -58,10 +106,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'dm'    => $deliveryMethod,
                 'df'    => $deliveryFee,
                 'dist'  => $distance,
+                'pref'  => $paystackReference
             ]);
             $orderId = $db->lastInsertId();
 
+            // Insert order items and decrement product stock
             $itemStmt = $db->prepare("INSERT INTO order_items (order_id, product_id, product_name, product_image, size, quantity, unit_price) VALUES (:oid, :pid, :pname, :pimg, :size, :qty, :price)");
+            $updateStockStmt = $db->prepare("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?");
+            
             foreach ($cart as $item) {
                 $itemStmt->execute([
                     'oid'   => $orderId,
@@ -72,16 +124,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'qty'   => $item['quantity'],
                     'price' => $item['price'],
                 ]);
+
+                $updateStockStmt->execute([$item['quantity'], $item['id']]);
             }
 
             $db->commit();
+            
+            // Send Order Confirmation Email
+            if (isset($_SESSION['user_email'])) {
+                $userEmail = $_SESSION['user_email'];
+                $subject = "Order Confirmation #{$orderId} - YOURSTORE";
+                
+                $itemsHtml = "";
+                foreach ($cart as $item) {
+                    $itemTotal = number_format($item['price'] * $item['quantity'], 2);
+                    $itemsHtml .= "<li>{$item['quantity']}x {$item['name']} (Size: {$item['size']}) - GH₵{$itemTotal}</li>";
+                }
+                
+                $htmlBody = "
+                <div style='font-family: Arial, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto;'>
+                    <h2>Thank you for your order, {$name}!</h2>
+                    <p>Your order <strong>#{$orderId}</strong> has been received and is currently being processed.</p>
+                    <h3>Order Summary:</h3>
+                    <ul>
+                        {$itemsHtml}
+                    </ul>
+                    <p><strong>Delivery Fee:</strong> GH₵" . number_format($deliveryFee, 2) . "</p>
+                    <p><strong>Grand Total:</strong> GH₵" . number_format($grandTotal, 2) . "</p>
+                    <hr>
+                    <p><strong>Shipping Address:</strong><br>{$address}</p>
+                    <p>You will receive another email when your order status updates.</p>
+                </div>";
+                
+                send_email($userEmail, $subject, $htmlBody);
+            }
+            
             $_SESSION['cart'] = [];
             $_SESSION['tracked_phone'] = $phone;
             $success = true;
             $savedPhone = $phone; // Keep for the success redirect
         } catch (Exception $e) {
             $db->rollBack();
-            $error = 'Something went wrong. Please try again. ' . $e->getMessage();
+            $error = 'Order processing failed: ' . $e->getMessage();
+        }
+                    }
+                }
+            }
         }
     }
 }
@@ -183,7 +271,40 @@ require_once __DIR__ . '/includes/header.php';
                 </form>
             </div>
 
+            <script src="https://js.paystack.co/v1/inline.js"></script>
             <script>
+            // Paystack Integration
+            const checkoutForm = document.getElementById('checkout-form');
+            checkoutForm.addEventListener('submit', function(e) {
+                e.preventDefault();
+                
+                // Get the total from the DOM
+                const grandTotalGhs = document.getElementById('summary-total').innerText.replace(/,/g, '');
+                const amountInPesewas = Math.round(parseFloat(grandTotalGhs) * 100);
+                
+                // Set up Paystack popup
+                let handler = PaystackPop.setup({
+                    key: '<?= PAYSTACK_PUBLIC_KEY ?>',
+                    email: '<?= htmlspecialchars($_SESSION["user_email"] ?? "customer@example.com") ?>',
+                    amount: amountInPesewas,
+                    currency: 'GHS',
+                    ref: 'TCS_' + Math.floor((Math.random() * 1000000000) + 1),
+                    callback: function(response) {
+                        // On success, append reference and submit form
+                        let hiddenInput = document.createElement('input');
+                        hiddenInput.type = 'hidden';
+                        hiddenInput.name = 'paystack_reference';
+                        hiddenInput.value = response.reference;
+                        checkoutForm.appendChild(hiddenInput);
+                        checkoutForm.submit();
+                    },
+                    onClose: function() {
+                        alert('Payment window closed. Please complete the payment to place your order.');
+                    }
+                });
+                handler.openIframe();
+            });
+
             function toggleDeliveryOptions(isDelivery) {
                 const deliveryLocGroup = document.getElementById('delivery-location-group');
                 const addressLabel = document.querySelector('label[for="address"]');

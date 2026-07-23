@@ -122,6 +122,7 @@ CREATE TABLE orders (
     delivery_fee        DECIMAL(10,2)   NOT NULL DEFAULT 0.00,
     delivery_date       DATE            DEFAULT NULL,
     delivery_distance   INT             DEFAULT 0,
+    payment_reference   VARCHAR(100)    DEFAULT NULL,
     status              ENUM('pending', 'processing', 'shipped', 'delivered', 'cancelled')
                             NOT NULL DEFAULT 'pending',
     created_at          TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -239,3 +240,16 @@ INSERT INTO product_sizes (product_id, size_label) VALUES
 -- Default admin account (password should be hashed in production!)
 INSERT INTO users (email, password, full_name, role) VALUES
     ('admin@yourstore.com', '$2y$10$PLACEHOLDER_HASH_CHANGE_ME', 'Store Admin', 'admin');
+
+-- ============================================================
+-- 10. PASSWORD_RESETS
+--     Stores tokens for password recovery.
+-- ============================================================
+CREATE TABLE password_resets (
+    id          INT UNSIGNED    AUTO_INCREMENT PRIMARY KEY,
+    email       VARCHAR(255)    NOT NULL,
+    token       VARCHAR(255)    NOT NULL,
+    expires_at  DATETIME        NOT NULL,
+    created_at  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_pwd_reset_email (email)
+) ENGINE=InnoDB;

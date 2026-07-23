@@ -6,16 +6,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $cart = $_SESSION['cart'] ?? [];
     $key  = $_POST['key'] ?? '';
 
-    if (isset($_POST['increase']) && isset($cart[$key])) {
-        $cart[$key]['quantity']++;
-    }
-    if (isset($_POST['decrease']) && isset($cart[$key])) {
-        if ($cart[$key]['quantity'] > 1) {
-            $cart[$key]['quantity']--;
+    if (isset($cart[$key])) {
+        if (isset($_POST['increase'])) {
+            $db = getDB();
+            $stmt = $db->prepare("SELECT stock_quantity FROM products WHERE id = ?");
+            $stmt->execute([$cart[$key]['id']]);
+            $stock = (int)$stmt->fetchColumn();
+
+            if ($cart[$key]['quantity'] < $stock) {
+                $cart[$key]['quantity']++;
+            } else {
+                $_SESSION['cart_error'] = "Cannot increase quantity. Only " . $stock . " items are in stock.";
+            }
         }
-    }
-    if (isset($_POST['remove']) && isset($cart[$key])) {
-        unset($cart[$key]);
+        if (isset($_POST['decrease'])) {
+            if ($cart[$key]['quantity'] > 1) {
+                $cart[$key]['quantity']--;
+            }
+        }
+        if (isset($_POST['remove'])) {
+            unset($cart[$key]);
+        }
     }
 
     $_SESSION['cart'] = $cart;
@@ -35,6 +46,13 @@ foreach ($cart as $item) {
 
 <div class="container">
     <div class="page-title"><h1>Shopping Cart</h1></div>
+
+    <?php if (isset($_SESSION['cart_error'])): ?>
+        <div class="alert alert--error" style="margin-bottom: 24px;">
+            <?= htmlspecialchars($_SESSION['cart_error']) ?>
+        </div>
+        <?php unset($_SESSION['cart_error']); ?>
+    <?php endif; ?>
 
     <?php if (empty($cart)): ?>
         <div class="empty-state">
